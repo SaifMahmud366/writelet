@@ -8,7 +8,7 @@ use crate::document::Document;
 use crate::theme::{self, MAX_CONTENT_WIDTH, ThemePalette, radius, spacing};
 use crate::ui::dialogs::{self, UnsavedChoice};
 use crate::ui::icons::Icon;
-use crate::ui::{editor, status_bar, top_bar};
+use crate::ui::{editor, preview, status_bar, top_bar};
 
 /// Action deferred until the user resolves the unsaved-changes confirmation modal.
 #[derive(Clone, Debug)]
@@ -24,6 +24,8 @@ pub struct WriteletApp {
     sidebar_visible: bool,
     settings_open: bool,
     document: Option<Document>,
+    doc_id: u64,
+    preview: preview::PreviewState,
     pending_action: Option<PendingAction>,
     error_dialog: Option<(String, String)>,
     allow_close: bool,
@@ -47,6 +49,8 @@ impl WriteletApp {
             sidebar_visible: false,
             settings_open: false,
             document: None,
+            doc_id: 0,
+            preview: preview::PreviewState::default(),
             pending_action: None,
             error_dialog: None,
             allow_close: false,
@@ -96,6 +100,7 @@ impl WriteletApp {
         match action {
             PendingAction::NewFile => {
                 self.document = Some(Document::new_untitled());
+                self.doc_id = self.doc_id.wrapping_add(1);
                 self.view_mode = ViewMode::Editor;
                 self.focus_editor = true;
             }
@@ -109,6 +114,7 @@ impl WriteletApp {
                     match Document::open(path) {
                         Ok(doc) => {
                             self.document = Some(doc);
+                            self.doc_id = self.doc_id.wrapping_add(1);
                             self.focus_editor = self.view_mode == ViewMode::Editor;
                         }
                         Err(msg) => {
@@ -316,28 +322,6 @@ impl WriteletApp {
             },
         );
     }
-
-    fn show_preview_notice(&self, ui: &mut Ui, palette: &ThemePalette) {
-        let available = ui.available_size();
-        ui.allocate_ui_with_layout(
-            Vec2::new(available.x.min(MAX_CONTENT_WIDTH), available.y),
-            Layout::top_down(Align::Center),
-            |ui| {
-                ui.add_space((available.y * 0.30).max(40.0));
-                ui.label(
-                    RichText::new("Markdown preview will be wired in Phase 3.")
-                        .size(14.5)
-                        .color(palette.text_secondary),
-                );
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new("Press Ctrl+E to return to the editor.")
-                        .size(12.5)
-                        .color(palette.text_muted),
-                );
-            },
-        );
-    }
 }
 
 impl eframe::App for WriteletApp {
@@ -382,14 +366,13 @@ impl eframe::App for WriteletApp {
             .inner_margin(Margin::ZERO);
         CentralPanel::default().frame(main_frame).show(ui, |ui| {
             let focus = std::mem::take(&mut self.focus_editor);
+            let doc_id = self.doc_id;
             match (&mut self.document, self.view_mode) {
                 (Some(doc), ViewMode::Editor) => {
                     editor::show(ui, &palette, doc, editor::DEFAULT_FONT_SIZE, focus);
                 }
-                (Some(_), ViewMode::Preview) => {
-                    ui.vertical_centered(|ui| {
-                        self.show_preview_notice(ui, &palette);
-                    });
+                (Some(doc), ViewMode::Preview) => {
+                    self.preview.show(ui, doc, doc_id);
                 }
                 (None, _) => {
                     ui.vertical_centered(|ui| {

@@ -1,4 +1,4 @@
-use egui::{Color32, FontId, Frame, Id, Margin, ScrollArea, TextEdit, Ui, Vec2};
+use egui::{Color32, FontId, Frame, Id, ScrollArea, TextEdit, Ui, Vec2};
 
 use crate::document::Document;
 use crate::theme::{MAX_CONTENT_WIDTH, ThemePalette, spacing};
@@ -23,20 +23,16 @@ pub fn show(
         .id_salt("editor_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            let total_w = ui.available_width();
             let content_w =
-                (available.x - spacing::CONTENT_PADDING_X * 2.0).clamp(220.0, MAX_CONTENT_WIDTH);
-            let side_pad =
-                ((ui.available_width() - content_w) * 0.5).max(spacing::CONTENT_PADDING_X);
+                (total_w - spacing::CONTENT_PADDING_X * 2.0).clamp(220.0, MAX_CONTENT_WIDTH);
+            let side_pad = ((total_w - content_w) * 0.5).max(spacing::CONTENT_PADDING_X);
             let min_editor_h = (available.y - spacing::CONTENT_PADDING_Y * 2.0).max(200.0);
 
-            Frame::NONE
-                .inner_margin(Margin {
-                    left: side_pad as i8,
-                    right: side_pad as i8,
-                    top: spacing::CONTENT_PADDING_Y as i8,
-                    bottom: (spacing::CONTENT_PADDING_Y * 2.0) as i8,
-                })
-                .show(ui, |ui| {
+            ui.add_space(spacing::CONTENT_PADDING_Y);
+            ui.horizontal(|ui| {
+                ui.add_space(side_pad);
+                ui.vertical(|ui| {
                     ui.set_width(content_w);
 
                     let response = ui.add_sized(
@@ -61,6 +57,8 @@ pub fn show(
                         changed = true;
                     }
                 });
+            });
+            ui.add_space(spacing::CONTENT_PADDING_Y * 2.0);
         });
 
     changed
