@@ -1,15 +1,34 @@
-use egui::{Align, Button, CentralPanel, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2};
+use egui::{
+    Align, Button, CentralPanel, Context, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2,
+    ViewportCommand,
+};
 
 use crate::actions::{self, AppAction, ViewMode};
+use crate::document::Document;
 use crate::theme::{self, MAX_CONTENT_WIDTH, ThemePalette, radius, spacing};
+use crate::ui::dialogs::{self, UnsavedChoice};
 use crate::ui::icons::Icon;
-use crate::ui::{status_bar, top_bar};
+use crate::ui::{editor, status_bar, top_bar};
+
+/// Action deferred until the user resolves the unsaved-changes confirmation modal.
+#[derive(Clone, Debug)]
+enum PendingAction {
+    NewFile,
+    OpenFile,
+    CloseApp,
+}
 
 /// Root application state for Writelet.
 pub struct WriteletApp {
     view_mode: ViewMode,
     sidebar_visible: bool,
     settings_open: bool,
+    document: Option<Document>,
+    pending_action: Option<PendingAction>,
+    error_dialog: Option<(String, String)>,
+    allow_close: bool,
+    focus_editor: bool,
+    last_title: String,
 }
 
 impl WriteletApp {
@@ -27,13 +46,34 @@ impl WriteletApp {
             view_mode: ViewMode::Editor,
             sidebar_visible: false,
             settings_open: false,
+            document: None,
+            pending_action: None,
+            error_dialog: None,
+            allow_close: false,
+            focus_editor: false,
+            last_title: "Writelet".to_owned(),
         }
     }
 
-    fn apply_action(&mut self, action: AppAction) {
+    fn has_unsaved_changes(&self) -> bool {
+        self.document.as_ref().is_some_and(Document::is_dirty)
+    }
+
+    fn apply_action(&mut self, action: AppAction, ctx: &Context) {
         match action {
+            AppAction::NewFile => self.request_or_run(PendingAction::NewFile, ctx),
+            AppAction::OpenFile => self.request_or_run(PendingAction::OpenFile, ctx),
+            AppAction::Save => {
+                self.save_current();
+            }
+            AppAction::SaveAs => {
+                self.save_current_as();
+            }
             AppAction::ToggleViewMode => {
                 self.view_mode = self.view_mode.toggled();
+                if self.view_mode == ViewMode::Editor {
+                    self.focus_editor = true;
+                }
             }
             AppAction::ToggleSidebar => {
                 self.sidebar_visible = !self.sidebar_visible;
@@ -44,12 +84,155 @@ impl WriteletApp {
         }
     }
 
-    fn show_empty_state(&self, ui: &mut Ui, palette: &ThemePalette) {
-        let mode_label = match self.view_mode {
-            ViewMode::Editor => "Editor view",
-            ViewMode::Preview => "Preview view",
+    fn request_or_run(&mut self, action: PendingAction, ctx: &Context) {
+        if self.has_unsaved_changes() {
+            self.pending_action = Some(action);
+        } else {
+            self.execute_pending(action, ctx);
+        }
+    }
+
+    fn execute_pending(&mut self, action: PendingAction, ctx: &Context) {
+        match action {
+            PendingAction::NewFile => {
+                self.document = Some(Document::new_untitled());
+                self.view_mode = ViewMode::Editor;
+                self.focus_editor = true;
+            }
+            PendingAction::OpenFile => {
+                let start_dir = self
+                    .document
+                    .as_ref()
+                    .and_then(Document::path)
+                    .and_then(|p| p.parent());
+                if let Some(path) = dialogs::pick_open_file(start_dir) {
+                    match Document::open(path) {
+                        Ok(doc) => {
+                            self.document = Some(doc);
+                            self.focus_editor = self.view_mode == ViewMode::Editor;
+                        }
+                        Err(msg) => {
+                            self.error_dialog = Some(("Could not open file".to_owned(), msg));
+                        }
+                    }
+                }
+            }
+            PendingAction::CloseApp => {
+                self.allow_close = true;
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
+    }
+
+    /// Saves the active document (opening Save As if untitled).
+    /// Returns `true` if the save completed, `false` if canceled or failed.
+    fn save_current(&mut self) -> bool {
+        let Some(doc) = self.document.as_ref() else {
+            return false;
         };
 
+        if doc.path().is_none() {
+            return self.save_current_as();
+        }
+
+        let Some(doc) = self.document.as_mut() else {
+            return false;
+        };
+
+        match doc.save() {
+            Ok(()) => true,
+            Err(msg) => {
+                self.error_dialog = Some(("Could not save file".to_owned(), msg));
+                false
+            }
+        }
+    }
+
+    /// Prompts for a destination path and writes the active document atomically.
+    /// Returns `true` if saved, `false` if canceled or failed.
+    fn save_current_as(&mut self) -> bool {
+        let current_path = self
+            .document
+            .as_ref()
+            .and_then(Document::path)
+            .map(ToOwned::to_owned);
+
+        let Some(path) = dialogs::pick_save_file(current_path.as_deref()) else {
+            return false;
+        };
+
+        let Some(doc) = self.document.as_mut() else {
+            return false;
+        };
+
+        match doc.save_as(path) {
+            Ok(()) => true,
+            Err(msg) => {
+                self.error_dialog = Some(("Could not save file".to_owned(), msg));
+                false
+            }
+        }
+    }
+
+    fn sync_window_title(&mut self, ctx: &Context) {
+        let title = self
+            .document
+            .as_ref()
+            .map(Document::window_title)
+            .unwrap_or_else(|| "Writelet".to_owned());
+
+        if title != self.last_title {
+            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            self.last_title = title;
+        }
+    }
+
+    fn handle_close_request(&mut self, ctx: &Context) {
+        if self.allow_close {
+            return;
+        }
+
+        let close_requested = ctx.input(|i| i.viewport().close_requested());
+        if close_requested && self.has_unsaved_changes() {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.pending_action = Some(PendingAction::CloseApp);
+        }
+    }
+
+    fn handle_modals(&mut self, ctx: &Context, palette: &ThemePalette) {
+        // Error dialog takes precedence so the user sees why a save failed.
+        if let Some((title, message)) = self.error_dialog.clone() {
+            if dialogs::show_error_dialog(ctx, palette, &title, &message) {
+                self.error_dialog = None;
+            }
+            return;
+        }
+
+        if let Some(pending) = self.pending_action.clone() {
+            let doc_name = self
+                .document
+                .as_ref()
+                .map(Document::file_name)
+                .unwrap_or_else(|| "Untitled".to_owned());
+
+            if let Some(choice) = dialogs::show_unsaved_dialog(ctx, palette, &doc_name) {
+                self.pending_action = None;
+                match choice {
+                    UnsavedChoice::Save => {
+                        if self.save_current() {
+                            self.execute_pending(pending, ctx);
+                        }
+                    }
+                    UnsavedChoice::Discard => {
+                        self.execute_pending(pending, ctx);
+                    }
+                    UnsavedChoice::Cancel => {}
+                }
+            }
+        }
+    }
+
+    fn show_empty_state(&mut self, ui: &mut Ui, palette: &ThemePalette) {
         let available = ui.available_size();
         ui.allocate_ui_with_layout(
             Vec2::new(available.x.min(MAX_CONTENT_WIDTH), available.y),
@@ -58,11 +241,7 @@ impl WriteletApp {
                 let vertical_pad = (available.y * 0.24).max(40.0);
                 ui.add_space(vertical_pad);
 
-                let icon_bg = egui::Rect::from_center_size(
-                    ui.cursor().center_top() + egui::vec2(0.0, 28.0),
-                    Vec2::splat(56.0),
-                );
-                ui.allocate_exact_size(Vec2::splat(56.0), egui::Sense::hover());
+                let (icon_bg, _) = ui.allocate_exact_size(Vec2::splat(56.0), egui::Sense::hover());
                 ui.painter()
                     .rect_filled(icon_bg, radius::LARGE, palette.accent_subtle);
                 let icon_rect =
@@ -86,13 +265,6 @@ impl WriteletApp {
                         .color(palette.text_secondary),
                 );
 
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(format!("{mode_label} · Press Ctrl+E to switch"))
-                        .size(12.5)
-                        .color(palette.text_muted),
-                );
-
                 ui.add_space(24.0);
                 ui.horizontal(|ui| {
                     let buttons_w = 276.0;
@@ -111,8 +283,9 @@ impl WriteletApp {
                     .corner_radius(radius::MEDIUM)
                     .min_size(Vec2::new(132.0, 36.0));
 
-                    ui.add_enabled(false, open_file_btn)
-                        .on_disabled_hover_text("Opening files will be wired in Phase 2");
+                    if ui.add(open_file_btn).clicked() {
+                        self.execute_pending(PendingAction::OpenFile, ui.ctx());
+                    }
 
                     let open_folder_btn = Button::image_and_text(
                         Icon::FolderOpen.image(spacing::ICON_SM, palette.text_primary),
@@ -128,6 +301,40 @@ impl WriteletApp {
                     ui.add_enabled(false, open_folder_btn)
                         .on_disabled_hover_text("Folder tree will be wired in Phase 4");
                 });
+
+                ui.add_space(14.0);
+                let new_btn = Button::new(
+                    RichText::new("or start a new document (Ctrl+N)")
+                        .size(12.5)
+                        .color(palette.text_muted),
+                )
+                .fill(egui::Color32::TRANSPARENT)
+                .stroke(Stroke::NONE);
+                if ui.add(new_btn).clicked() {
+                    self.execute_pending(PendingAction::NewFile, ui.ctx());
+                }
+            },
+        );
+    }
+
+    fn show_preview_notice(&self, ui: &mut Ui, palette: &ThemePalette) {
+        let available = ui.available_size();
+        ui.allocate_ui_with_layout(
+            Vec2::new(available.x.min(MAX_CONTENT_WIDTH), available.y),
+            Layout::top_down(Align::Center),
+            |ui| {
+                ui.add_space((available.y * 0.30).max(40.0));
+                ui.label(
+                    RichText::new("Markdown preview will be wired in Phase 3.")
+                        .size(14.5)
+                        .color(palette.text_secondary),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new("Press Ctrl+E to return to the editor.")
+                        .size(12.5)
+                        .color(palette.text_muted),
+                );
             },
         );
     }
@@ -135,35 +342,64 @@ impl WriteletApp {
 
 impl eframe::App for WriteletApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let palette = ThemePalette::from_context(ui.ctx());
+        let ctx = ui.ctx().clone();
+        let palette = ThemePalette::from_context(&ctx);
 
-        for action in actions::poll_shortcuts(ui.ctx()) {
-            self.apply_action(action);
+        self.handle_close_request(&ctx);
+
+        // Only process global shortcuts when no modal dialog is blocking input.
+        if self.pending_action.is_none() && self.error_dialog.is_none() {
+            for action in actions::poll_shortcuts(&ctx) {
+                self.apply_action(action, &ctx);
+            }
         }
 
+        let has_document = self.document.is_some();
         for action in top_bar::show(
             ui,
             &palette,
             self.view_mode,
             self.sidebar_visible,
             self.settings_open,
+            has_document,
         ) {
-            self.apply_action(action);
+            self.apply_action(action, &ctx);
         }
 
-        status_bar::show(ui, &palette, "Untitled", false, 0, 0);
+        let (path_label, dirty, words, chars) = match self.document.as_ref() {
+            Some(doc) => (
+                doc.display_path(),
+                doc.is_dirty(),
+                doc.word_count(),
+                doc.char_count(),
+            ),
+            None => ("No file open".to_owned(), false, 0, 0),
+        };
+        status_bar::show(ui, &palette, &path_label, dirty, words, chars);
 
         let main_frame = Frame::NONE
             .fill(palette.bg_canvas)
-            .inner_margin(Margin::symmetric(
-                spacing::CONTENT_PADDING_X as i8,
-                spacing::CONTENT_PADDING_Y as i8,
-            ));
-
+            .inner_margin(Margin::ZERO);
         CentralPanel::default().frame(main_frame).show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                self.show_empty_state(ui, &palette);
-            });
+            let focus = std::mem::take(&mut self.focus_editor);
+            match (&mut self.document, self.view_mode) {
+                (Some(doc), ViewMode::Editor) => {
+                    editor::show(ui, &palette, doc, editor::DEFAULT_FONT_SIZE, focus);
+                }
+                (Some(_), ViewMode::Preview) => {
+                    ui.vertical_centered(|ui| {
+                        self.show_preview_notice(ui, &palette);
+                    });
+                }
+                (None, _) => {
+                    ui.vertical_centered(|ui| {
+                        self.show_empty_state(ui, &palette);
+                    });
+                }
+            }
         });
+
+        self.handle_modals(&ctx, &palette);
+        self.sync_window_title(&ctx);
     }
 }

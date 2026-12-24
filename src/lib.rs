@@ -2,5 +2,6 @@
 
 pub mod actions;
 pub mod app;
+pub mod document;
 pub mod theme;
 pub mod ui;

@@ -13,6 +13,7 @@ pub fn show(
     view_mode: ViewMode,
     sidebar_visible: bool,
     settings_open: bool,
+    has_document: bool,
 ) -> Vec<AppAction> {
     let mut actions = Vec::new();
 
@@ -22,7 +23,7 @@ pub fn show(
 
     egui::Panel::top("top_bar")
         .exact_size(spacing::TOP_BAR_HEIGHT)
-        .show_separator_line(false)
+        .show_separator_line(true)
         .frame(bar_frame)
         .show(ui, |ui| {
             let full_rect = ui.max_rect();
@@ -53,19 +54,50 @@ pub fn show(
                         .min_size(Vec2::new(44.0, 28.0));
 
                 MenuButton::from_button(file_btn).ui(ui, |ui| {
-                    ui.set_min_width(210.0);
-                    file_menu_item(ui, palette, Icon::FilePlus, "New", "Ctrl+N");
-                    file_menu_item(ui, palette, Icon::File, "Open File", "Ctrl+O");
+                    ui.set_min_width(220.0);
+
+                    if file_menu_item(ui, palette, Icon::FilePlus, "New", "Ctrl+N", true, "") {
+                        actions.push(AppAction::NewFile);
+                        ui.close();
+                    }
+                    if file_menu_item(ui, palette, Icon::File, "Open File", "Ctrl+O", true, "") {
+                        actions.push(AppAction::OpenFile);
+                        ui.close();
+                    }
                     file_menu_item(
                         ui,
                         palette,
                         Icon::FolderOpen,
                         "Open as Folder",
                         "Ctrl+Shift+O",
+                        false,
+                        "Folder tree will be wired in Phase 4",
                     );
                     ui.separator();
-                    file_menu_item(ui, palette, Icon::Save, "Save", "Ctrl+S");
-                    file_menu_item(ui, palette, Icon::SaveAs, "Save As", "Ctrl+Shift+S");
+                    if file_menu_item(
+                        ui,
+                        palette,
+                        Icon::Save,
+                        "Save",
+                        "Ctrl+S",
+                        has_document,
+                        "Open or create a file to save",
+                    ) {
+                        actions.push(AppAction::Save);
+                        ui.close();
+                    }
+                    if file_menu_item(
+                        ui,
+                        palette,
+                        Icon::SaveAs,
+                        "Save As",
+                        "Ctrl+Shift+S",
+                        has_document,
+                        "Open or create a file to save",
+                    ) {
+                        actions.push(AppAction::SaveAs);
+                        ui.close();
+                    }
                 });
             });
 
@@ -110,30 +142,50 @@ pub fn show(
             );
         });
 
-    // Subtle bottom hairline separator for the top bar.
-    let rect = ui.available_rect_before_wrap();
-    ui.painter()
-        .hline(rect.x_range(), rect.top(), Stroke::new(1.0, palette.border));
-
     actions
 }
 
-fn file_menu_item(ui: &mut Ui, palette: &ThemePalette, icon: Icon, label: &str, shortcut: &str) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        let icon_img = icon.image(spacing::ICON_SM, palette.text_muted);
-        let btn = Button::image_and_text(
-            icon_img,
-            RichText::new(label).size(13.0).color(palette.text_muted),
-        )
-        .shortcut_text(RichText::new(shortcut).size(11.5).color(palette.text_muted))
-        .fill(Color32::TRANSPARENT)
-        .stroke(Stroke::NONE)
-        .min_size(Vec2::new(200.0, 26.0));
+fn file_menu_item(
+    ui: &mut Ui,
+    palette: &ThemePalette,
+    icon: Icon,
+    label: &str,
+    shortcut: &str,
+    enabled: bool,
+    disabled_tooltip: &str,
+) -> bool {
+    let fg = if enabled {
+        palette.text_primary
+    } else {
+        palette.text_muted
+    };
+    let shortcut_color = palette.text_muted;
 
+    let btn = Button::image_and_text(
+        icon.image(
+            spacing::ICON_SM,
+            if enabled {
+                palette.text_secondary
+            } else {
+                palette.text_muted
+            },
+        ),
+        RichText::new(label).size(13.0).color(fg),
+    )
+    .shortcut_text(RichText::new(shortcut).size(11.5).color(shortcut_color))
+    .fill(Color32::TRANSPARENT)
+    .stroke(Stroke::NONE)
+    .corner_radius(radius::SMALL)
+    .min_size(Vec2::new(208.0, 28.0));
+
+    let response = if enabled {
+        ui.add(btn)
+    } else {
         ui.add_enabled(false, btn)
-            .on_disabled_hover_text("File actions will be wired in Phase 2");
-    });
+            .on_disabled_hover_text(disabled_tooltip)
+    };
+
+    response.clicked()
 }
 
 fn segmented_toggle(ui: &mut Ui, palette: &ThemePalette, active: ViewMode) -> Option<ViewMode> {
