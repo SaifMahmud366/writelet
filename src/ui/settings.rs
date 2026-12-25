@@ -1,8 +1,7 @@
 use std::path::Path;
 
 use egui::{
-    Align, Button, Color32, Context, Frame, Id, Key, Layout, Margin, Modal, RichText, Slider,
-    Stroke, Vec2,
+    Align, Button, Context, Frame, Id, Key, Layout, Margin, Modal, RichText, Slider, Stroke, Vec2,
 };
 
 use crate::config::{DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE, Settings};
@@ -33,7 +32,7 @@ pub fn show(
 
     let response = Modal::new(Id::unique("settings_modal"))
         .frame(modal_frame)
-        .backdrop_color(Color32::from_black_alpha(110))
+        .backdrop_color(palette.backdrop)
         .show(ctx, |ui| {
             ui.set_width(390.0);
 

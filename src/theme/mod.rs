@@ -54,6 +54,7 @@ pub struct ThemePalette {
     pub danger: Color32,
     pub danger_subtle: Color32,
     pub code_bg: Color32,
+    pub backdrop: Color32,
 }
 
 impl ThemePalette {
@@ -78,6 +79,7 @@ impl ThemePalette {
         danger: Color32::from_rgb(198, 56, 56),
         danger_subtle: Color32::from_rgb(253, 236, 236),
         code_bg: Color32::from_rgb(242, 244, 247),
+        backdrop: Color32::from_black_alpha(64),
     };
 
     /// Calm dark palette with soft slate surfaces and the same muted-blue accent.
@@ -101,6 +103,7 @@ impl ThemePalette {
         danger: Color32::from_rgb(235, 98, 98),
         danger_subtle: Color32::from_rgb(64, 34, 36),
         code_bg: Color32::from_rgb(34, 38, 46),
+        backdrop: Color32::from_black_alpha(128),
     };
 
     /// Returns the palette matching the currently active egui theme.

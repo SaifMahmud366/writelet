@@ -1,8 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use egui::{
-    Align, Button, Color32, Context, Frame, Id, Key, Layout, Margin, Modal, RichText, Stroke, Vec2,
-};
+use egui::{Align, Button, Context, Frame, Id, Key, Layout, Margin, Modal, RichText, Stroke, Vec2};
 use rfd::FileDialog;
 
 use crate::theme::{ThemePalette, radius, spacing};
@@ -70,7 +68,7 @@ pub fn show_unsaved_dialog(
 
     let response = Modal::new(Id::unique("unsaved_changes_modal"))
         .frame(modal_frame)
-        .backdrop_color(Color32::from_black_alpha(120))
+        .backdrop_color(palette.backdrop)
         .show(ctx, |ui| {
             ui.set_width(380.0);
             ui.horizontal(|ui| {
@@ -154,7 +152,7 @@ pub fn show_error_dialog(
 
     let response = Modal::new(Id::unique("error_dialog_modal"))
         .frame(modal_frame)
-        .backdrop_color(Color32::from_black_alpha(120))
+        .backdrop_color(palette.backdrop)
         .show(ctx, |ui| {
             ui.set_width(380.0);
             ui.horizontal(|ui| {
