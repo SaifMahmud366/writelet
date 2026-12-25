@@ -22,6 +22,7 @@ impl ViewMode {
 pub enum AppAction {
     NewFile,
     OpenFile,
+    OpenFolder,
     Save,
     SaveAs,
     ToggleViewMode,
@@ -31,6 +32,8 @@ pub enum AppAction {
 
 pub const SHORTCUT_NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
 pub const SHORTCUT_OPEN_FILE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
+pub const SHORTCUT_OPEN_FOLDER: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::O);
 pub const SHORTCUT_SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
 pub const SHORTCUT_SAVE_AS: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::S);
@@ -48,11 +51,14 @@ pub fn poll_shortcuts(ctx: &Context) -> Vec<AppAction> {
             actions.push(AppAction::Save);
         }
 
+        if input.consume_shortcut(&SHORTCUT_OPEN_FOLDER) {
+            actions.push(AppAction::OpenFolder);
+        } else if input.consume_shortcut(&SHORTCUT_OPEN_FILE) {
+            actions.push(AppAction::OpenFile);
+        }
+
         if input.consume_shortcut(&SHORTCUT_NEW) {
             actions.push(AppAction::NewFile);
-        }
-        if input.consume_shortcut(&SHORTCUT_OPEN_FILE) {
-            actions.push(AppAction::OpenFile);
         }
         if input.consume_shortcut(&SHORTCUT_TOGGLE_VIEW) {
             actions.push(AppAction::ToggleViewMode);

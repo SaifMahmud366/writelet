@@ -11,6 +11,7 @@ pub fn show(
     ui: &mut Ui,
     palette: &ThemePalette,
     view_mode: ViewMode,
+    has_workspace: bool,
     sidebar_visible: bool,
     settings_open: bool,
     has_document: bool,
@@ -33,17 +34,32 @@ pub fn show(
                 ui.set_height(full_rect.height());
                 ui.spacing_mut().item_spacing.x = 6.0;
 
-                if icon_button(
-                    ui,
-                    Icon::PanelLeft,
-                    spacing::ICON_MD,
-                    palette,
-                    sidebar_visible,
-                    "Toggle sidebar (available in Phase 4)",
-                )
-                .clicked()
-                {
-                    actions.push(AppAction::ToggleSidebar);
+                if has_workspace {
+                    let tip = if sidebar_visible {
+                        "Hide folder sidebar"
+                    } else {
+                        "Show folder sidebar"
+                    };
+                    if icon_button(
+                        ui,
+                        Icon::PanelLeft,
+                        spacing::ICON_MD,
+                        palette,
+                        sidebar_visible,
+                        tip,
+                    )
+                    .clicked()
+                    {
+                        actions.push(AppAction::ToggleSidebar);
+                    }
+                } else {
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                    let icon_rect =
+                        egui::Rect::from_center_size(rect.center(), Vec2::splat(spacing::ICON_MD));
+                    Icon::PanelLeft
+                        .image(spacing::ICON_MD, palette.text_muted)
+                        .paint_at(ui, icon_rect);
+                    resp.on_hover_text("Open a folder to show the sidebar");
                 }
 
                 let file_btn =
@@ -64,15 +80,18 @@ pub fn show(
                         actions.push(AppAction::OpenFile);
                         ui.close();
                     }
-                    file_menu_item(
+                    if file_menu_item(
                         ui,
                         palette,
                         Icon::FolderOpen,
                         "Open as Folder",
                         "Ctrl+Shift+O",
-                        false,
-                        "Folder tree will be wired in Phase 4",
-                    );
+                        true,
+                        "",
+                    ) {
+                        actions.push(AppAction::OpenFolder);
+                        ui.close();
+                    }
                     ui.separator();
                     if file_menu_item(
                         ui,

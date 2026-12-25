@@ -27,6 +27,15 @@ pub fn pick_open_file(start_dir: Option<&Path>) -> Option<PathBuf> {
     dialog.pick_file()
 }
 
+/// Opens a native folder picker for the sidebar workspace.
+pub fn pick_open_folder(start_dir: Option<&Path>) -> Option<PathBuf> {
+    let mut dialog = FileDialog::new();
+    if let Some(dir) = start_dir {
+        dialog = dialog.set_directory(dir);
+    }
+    dialog.pick_folder()
+}
+
 /// Opens a native save-file dialog, pre-filling the current name or `untitled.md`.
 pub fn pick_save_file(current_path: Option<&Path>) -> Option<PathBuf> {
     let mut dialog = FileDialog::new()

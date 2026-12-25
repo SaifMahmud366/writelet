@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use egui::{
     Align, Button, CentralPanel, Context, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2,
     ViewportCommand,
@@ -8,13 +10,16 @@ use crate::document::Document;
 use crate::theme::{self, MAX_CONTENT_WIDTH, ThemePalette, radius, spacing};
 use crate::ui::dialogs::{self, UnsavedChoice};
 use crate::ui::icons::Icon;
-use crate::ui::{editor, preview, status_bar, top_bar};
+use crate::ui::sidebar::SidebarAction;
+use crate::ui::{editor, preview, sidebar, status_bar, top_bar};
+use crate::workspace::Workspace;
 
 /// Action deferred until the user resolves the unsaved-changes confirmation modal.
 #[derive(Clone, Debug)]
 enum PendingAction {
     NewFile,
     OpenFile,
+    SwitchFile(PathBuf),
     CloseApp,
 }
 
@@ -23,6 +28,7 @@ pub struct WriteletApp {
     view_mode: ViewMode,
     sidebar_visible: bool,
     settings_open: bool,
+    workspace: Option<Workspace>,
     document: Option<Document>,
     doc_id: u64,
     preview: preview::PreviewState,
@@ -48,6 +54,7 @@ impl WriteletApp {
             view_mode: ViewMode::Editor,
             sidebar_visible: false,
             settings_open: false,
+            workspace: None,
             document: None,
             doc_id: 0,
             preview: preview::PreviewState::default(),
@@ -67,6 +74,7 @@ impl WriteletApp {
         match action {
             AppAction::NewFile => self.request_or_run(PendingAction::NewFile, ctx),
             AppAction::OpenFile => self.request_or_run(PendingAction::OpenFile, ctx),
+            AppAction::OpenFolder => self.open_folder(),
             AppAction::Save => {
                 self.save_current();
             }
@@ -80,10 +88,69 @@ impl WriteletApp {
                 }
             }
             AppAction::ToggleSidebar => {
-                self.sidebar_visible = !self.sidebar_visible;
+                if self.workspace.is_some() {
+                    self.sidebar_visible = !self.sidebar_visible;
+                }
             }
             AppAction::ToggleSettings => {
                 self.settings_open = !self.settings_open;
+            }
+        }
+    }
+
+    fn open_folder(&mut self) {
+        let start_dir = self
+            .workspace
+            .as_ref()
+            .map(Workspace::root_path)
+            .or_else(|| {
+                self.document
+                    .as_ref()
+                    .and_then(Document::path)
+                    .and_then(|p| p.parent())
+            });
+
+        let Some(folder_path) = dialogs::pick_open_folder(start_dir) else {
+            return;
+        };
+
+        match Workspace::open(folder_path) {
+            Ok(ws) => {
+                self.workspace = Some(ws);
+                self.sidebar_visible = true;
+            }
+            Err(msg) => {
+                self.error_dialog = Some(("Could not open folder".to_owned(), msg));
+            }
+        }
+    }
+
+    fn handle_sidebar_action(&mut self, action: SidebarAction, ctx: &Context) {
+        match action {
+            SidebarAction::OpenFile(path) => {
+                if self.document.as_ref().and_then(Document::path) == Some(path.as_path()) {
+                    return;
+                }
+                self.request_or_run(PendingAction::SwitchFile(path), ctx);
+            }
+            SidebarAction::ToggleDir(path) => {
+                if let Some(ws) = self.workspace.as_mut()
+                    && let Err(msg) = ws.toggle_dir(&path)
+                {
+                    self.error_dialog = Some(("Could not read folder".to_owned(), msg));
+                }
+            }
+            SidebarAction::Refresh => {
+                if let Some(ws) = self.workspace.as_mut()
+                    && let Err(msg) = ws.refresh()
+                {
+                    self.error_dialog = Some(("Could not refresh folder".to_owned(), msg));
+                }
+            }
+            SidebarAction::CollapseAll => {
+                if let Some(ws) = self.workspace.as_mut() {
+                    ws.collapse_all();
+                }
             }
         }
     }
@@ -109,23 +176,31 @@ impl WriteletApp {
                     .document
                     .as_ref()
                     .and_then(Document::path)
-                    .and_then(|p| p.parent());
+                    .and_then(|p| p.parent())
+                    .or_else(|| self.workspace.as_ref().map(Workspace::root_path));
                 if let Some(path) = dialogs::pick_open_file(start_dir) {
-                    match Document::open(path) {
-                        Ok(doc) => {
-                            self.document = Some(doc);
-                            self.doc_id = self.doc_id.wrapping_add(1);
-                            self.focus_editor = self.view_mode == ViewMode::Editor;
-                        }
-                        Err(msg) => {
-                            self.error_dialog = Some(("Could not open file".to_owned(), msg));
-                        }
-                    }
+                    self.load_file(path);
                 }
+            }
+            PendingAction::SwitchFile(path) => {
+                self.load_file(path);
             }
             PendingAction::CloseApp => {
                 self.allow_close = true;
                 ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
+    }
+
+    fn load_file(&mut self, path: PathBuf) {
+        match Document::open(path) {
+            Ok(doc) => {
+                self.document = Some(doc);
+                self.doc_id = self.doc_id.wrapping_add(1);
+                self.focus_editor = self.view_mode == ViewMode::Editor;
+            }
+            Err(msg) => {
+                self.error_dialog = Some(("Could not open file".to_owned(), msg));
             }
         }
     }
@@ -171,8 +246,16 @@ impl WriteletApp {
             return false;
         };
 
-        match doc.save_as(path) {
-            Ok(()) => true,
+        match doc.save_as(path.clone()) {
+            Ok(()) => {
+                // Keep the folder tree in sync if the newly saved file lives inside it.
+                if let Some(ws) = self.workspace.as_mut()
+                    && path.starts_with(ws.root_path())
+                {
+                    let _ = ws.refresh();
+                }
+                true
+            }
             Err(msg) => {
                 self.error_dialog = Some(("Could not save file".to_owned(), msg));
                 false
@@ -206,7 +289,7 @@ impl WriteletApp {
     }
 
     fn handle_modals(&mut self, ctx: &Context, palette: &ThemePalette) {
-        // Error dialog takes precedence so the user sees why a save failed.
+        // Error dialog takes precedence so the user sees why an action failed.
         if let Some((title, message)) = self.error_dialog.clone() {
             if dialogs::show_error_dialog(ctx, palette, &title, &message) {
                 self.error_dialog = None;
@@ -304,8 +387,9 @@ impl WriteletApp {
                     .corner_radius(radius::MEDIUM)
                     .min_size(Vec2::new(132.0, 36.0));
 
-                    ui.add_enabled(false, open_folder_btn)
-                        .on_disabled_hover_text("Folder tree will be wired in Phase 4");
+                    if ui.add(open_folder_btn).clicked() {
+                        self.open_folder();
+                    }
                 });
 
                 ui.add_space(14.0);
@@ -338,11 +422,13 @@ impl eframe::App for WriteletApp {
             }
         }
 
+        let has_workspace = self.workspace.is_some();
         let has_document = self.document.is_some();
         for action in top_bar::show(
             ui,
             &palette,
             self.view_mode,
+            has_workspace,
             self.sidebar_visible,
             self.settings_open,
             has_document,
@@ -360,6 +446,15 @@ impl eframe::App for WriteletApp {
             None => ("No file open".to_owned(), false, 0, 0),
         };
         status_bar::show(ui, &palette, &path_label, dirty, words, chars);
+
+        if self.sidebar_visible
+            && let Some(ws) = self.workspace.as_ref()
+        {
+            let open_path = self.document.as_ref().and_then(Document::path);
+            if let Some(sidebar_action) = sidebar::show(ui, &palette, ws, open_path) {
+                self.handle_sidebar_action(sidebar_action, &ctx);
+            }
+        }
 
         let main_frame = Frame::NONE
             .fill(palette.bg_canvas)
