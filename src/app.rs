@@ -6,12 +6,13 @@ use egui::{
 };
 
 use crate::actions::{self, AppAction, ViewMode};
+use crate::config::Settings;
 use crate::document::Document;
 use crate::theme::{self, MAX_CONTENT_WIDTH, ThemePalette, radius, spacing};
 use crate::ui::dialogs::{self, UnsavedChoice};
 use crate::ui::icons::Icon;
 use crate::ui::sidebar::SidebarAction;
-use crate::ui::{editor, preview, sidebar, status_bar, top_bar};
+use crate::ui::{editor, preview, settings, sidebar, status_bar, top_bar};
 use crate::workspace::Workspace;
 
 /// Action deferred until the user resolves the unsaved-changes confirmation modal.
@@ -28,6 +29,8 @@ pub struct WriteletApp {
     view_mode: ViewMode,
     sidebar_visible: bool,
     settings_open: bool,
+    settings: Settings,
+    config_path: Option<PathBuf>,
     workspace: Option<Workspace>,
     document: Option<Document>,
     doc_id: u64,
@@ -40,8 +43,8 @@ pub struct WriteletApp {
 }
 
 impl WriteletApp {
-    /// Initializes theme, bundled fonts, SVG image loaders, and disables
-    /// egui's built-in keyboard zoom so Ctrl+=/-/0 can control editor font size.
+    /// Initializes theme, bundled fonts, SVG image loaders, restores settings,
+    /// and disables egui's built-in keyboard zoom so Ctrl+=/-/0 control editor font size.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         theme::install_fonts(&cc.egui_ctx);
@@ -50,10 +53,15 @@ impl WriteletApp {
             options.zoom_with_keyboard = false;
         });
 
+        let config_path = Settings::config_path();
+        let loaded_settings = Settings::load_default();
+
         Self {
             view_mode: ViewMode::Editor,
             sidebar_visible: false,
             settings_open: false,
+            settings: loaded_settings,
+            config_path,
             workspace: None,
             document: None,
             doc_id: 0,
@@ -68,6 +76,12 @@ impl WriteletApp {
 
     fn has_unsaved_changes(&self) -> bool {
         self.document.as_ref().is_some_and(Document::is_dirty)
+    }
+
+    fn persist_settings(&mut self) {
+        if let Err(msg) = self.settings.save_default() {
+            self.error_dialog = Some(("Could not save settings".to_owned(), msg));
+        }
     }
 
     fn apply_action(&mut self, action: AppAction, ctx: &Context) {
@@ -94,6 +108,27 @@ impl WriteletApp {
             }
             AppAction::ToggleSettings => {
                 self.settings_open = !self.settings_open;
+            }
+            AppAction::IncreaseFontSize => {
+                let prev = self.settings.font_size;
+                self.settings.increase_font_size(1.0);
+                if (self.settings.font_size - prev).abs() > f32::EPSILON {
+                    self.persist_settings();
+                }
+            }
+            AppAction::DecreaseFontSize => {
+                let prev = self.settings.font_size;
+                self.settings.decrease_font_size(1.0);
+                if (self.settings.font_size - prev).abs() > f32::EPSILON {
+                    self.persist_settings();
+                }
+            }
+            AppAction::ResetFontSize => {
+                let prev = self.settings.font_size;
+                self.settings.reset_font_size();
+                if (self.settings.font_size - prev).abs() > f32::EPSILON {
+                    self.persist_settings();
+                }
             }
         }
     }
@@ -318,6 +353,22 @@ impl WriteletApp {
                     UnsavedChoice::Cancel => {}
                 }
             }
+            return;
+        }
+
+        if self.settings_open {
+            let outcome = settings::show(
+                ctx,
+                palette,
+                &mut self.settings,
+                self.config_path.as_deref(),
+            );
+            if outcome.should_persist {
+                self.persist_settings();
+            }
+            if outcome.should_close {
+                self.settings_open = false;
+            }
         }
     }
 
@@ -415,9 +466,20 @@ impl eframe::App for WriteletApp {
 
         self.handle_close_request(&ctx);
 
-        // Only process global shortcuts when no modal dialog is blocking input.
+        // Allow font size shortcuts even while Settings modal is open,
+        // and block other global shortcuts during confirmation/error modals.
         if self.pending_action.is_none() && self.error_dialog.is_none() {
             for action in actions::poll_shortcuts(&ctx) {
+                if self.settings_open
+                    && !matches!(
+                        action,
+                        AppAction::IncreaseFontSize
+                            | AppAction::DecreaseFontSize
+                            | AppAction::ResetFontSize
+                    )
+                {
+                    continue;
+                }
                 self.apply_action(action, &ctx);
             }
         }
@@ -464,7 +526,7 @@ impl eframe::App for WriteletApp {
             let doc_id = self.doc_id;
             match (&mut self.document, self.view_mode) {
                 (Some(doc), ViewMode::Editor) => {
-                    editor::show(ui, &palette, doc, editor::DEFAULT_FONT_SIZE, focus);
+                    editor::show(ui, &palette, doc, self.settings.font_size, focus);
                 }
                 (Some(doc), ViewMode::Preview) => {
                     self.preview.show(ui, doc, doc_id);

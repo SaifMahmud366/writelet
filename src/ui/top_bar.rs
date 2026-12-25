@@ -151,7 +151,7 @@ pub fn show(
                         spacing::ICON_MD,
                         palette,
                         settings_open,
-                        "Settings (available in Phase 5)",
+                        "Settings",
                     )
                     .clicked()
                     {

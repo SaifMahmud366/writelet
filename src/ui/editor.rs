@@ -3,9 +3,6 @@ use egui::{Color32, FontId, Frame, Id, ScrollArea, TextEdit, Ui, Vec2};
 use crate::document::Document;
 use crate::theme::{MAX_CONTENT_WIDTH, ThemePalette, spacing};
 
-/// Default editor font size in logical pixels (configurable in Phase 5).
-pub const DEFAULT_FONT_SIZE: f32 = 15.0;
-
 /// Renders the centered, softly wrapped multiline plain-text editor.
 /// Returns `true` if the document text was edited during this frame.
 pub fn show(
