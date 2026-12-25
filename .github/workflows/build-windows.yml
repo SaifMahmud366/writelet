@@ -1,0 +1,79 @@
+name: Build Windows Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Windows x64 (.exe & portable .zip)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Prepare executable and portable zip
+        shell: pwsh
+        run: |
+          $version = if ("${{ github.ref }}".StartsWith("refs/tags/")) {
+            "${{ github.ref_name }}"
+          } else {
+            (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          }
+
+          $distDir = "dist"
+          $portableDir = Join-Path $distDir "writelet-$version-windows-x64-portable"
+          $zipPath = Join-Path $distDir "writelet-$version-windows-x64-portable.zip"
+          $exeOut = Join-Path $distDir "writelet.exe"
+
+          New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
+
+          Copy-Item "target/release/writelet.exe" -Destination $exeOut
+          Copy-Item "target/release/writelet.exe" -Destination $portableDir
+          if (Test-Path "README.md") { Copy-Item "README.md" -Destination $portableDir }
+          if (Test-Path "LICENSE") { Copy-Item "LICENSE" -Destination $portableDir }
+          if (Test-Path "assets/fonts/OFL.txt") { Copy-Item "assets/fonts/OFL.txt" -Destination $portableDir }
+
+          Compress-Archive -Path "$portableDir/*" -DestinationPath $zipPath -Force
+
+          echo "ZIP_PATH=$zipPath" >> $env:GITHUB_ENV
+          echo "EXE_PATH=$exeOut" >> $env:GITHUB_ENV
+          echo "VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: writelet-windows-x64
+          path: |
+            ${{ env.EXE_PATH }}
+            ${{ env.ZIP_PATH }}
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ env.EXE_PATH }}
+            ${{ env.ZIP_PATH }}
+          generate_release_notes: true
